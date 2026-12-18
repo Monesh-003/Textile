@@ -1,0 +1,336 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Role {
+  id          String   @id @default(cuid())
+  name        String   @unique // ADMIN, MANAGER, CUTTING_HEAD, STITCHING_HEAD, IRONING_HEAD, QC_HEAD, PACKING_HEAD, ACCOUNTS, EMPLOYEE
+  label       String
+  permissions String   // JSON string of allowed route prefixes
+  users       User[]
+  createdAt   DateTime @default(now())
+}
+
+model User {
+  id           String        @id @default(cuid())
+  name         String
+  email        String        @unique
+  passwordHash String
+  roleId       String
+  role         Role          @relation(fields: [roleId], references: [id])
+  section      String?       // CUTTING | STITCHING | IRONING | QC | PACKING | null
+  active       Boolean       @default(true)
+  employee     Employee?
+  notifications Notification[]
+  auditLogs    AuditLog[]
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+}
+
+model Customer {
+  id             String    @id @default(cuid())
+  shopName       String
+  contactPerson  String
+  phone          String
+  city           String
+  gstNumber      String?
+  pendingBalance Float     @default(0)
+  orders         Order[]
+  invoices       Invoice[]
+  payments       Payment[]
+  createdAt      DateTime  @default(now())
+}
+
+model Supplier {
+  id             String          @id @default(cuid())
+  name           String
+  contactPerson  String
+  phone          String
+  city           String
+  materialFocus  String
+  pendingBalance Float           @default(0)
+  purchaseOrders PurchaseOrder[]
+  createdAt      DateTime        @default(now())
+}
+
+model Product {
+  id        String           @id @default(cuid())
+  code      String           @unique
+  name      String           // e.g., "Pallipalayam Classic Formal Shirt"
+  type      String           // Formal | Casual | Linen | Checkered | Mandarin
+  basePrice Float
+  costPrice Float
+  variants  ProductVariant[]
+  createdAt DateTime         @default(now())
+}
+
+model ProductVariant {
+  id            String          @id @default(cuid())
+  sku           String          @unique
+  productId     String
+  product       Product         @relation(fields: [productId], references: [id], onDelete: Cascade)
+  size          String          // S | M | L | XL | XXL
+  colour        String
+  fabric        String
+  bomItems      BomItem[]
+  orderItems    OrderItem[]
+  finishedStock FinishedStock?
+  damagedItems  DamagedItem[]
+  invoiceItems  InvoiceItem[]
+  createdAt     DateTime        @default(now())
+}
+
+model Material {
+  id            String         @id @default(cuid())
+  code          String         @unique
+  name          String
+  category      String         // Cloth | Buttons | Thread | Collars | Packaging
+  unit          String         // meters | pcs | spools | boxes
+  currentStock  Float          @default(0)
+  reservedStock Float          @default(0)
+  reorderLevel  Float          @default(50)
+  unitCost      Float
+  bomItems      BomItem[]
+  purchaseItems PurchaseItem[]
+  stockLedgers  StockLedger[]
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+}
+
+model BomItem {
+  id               String         @id @default(cuid())
+  productVariantId String
+  productVariant   ProductVariant @relation(fields: [productVariantId], references: [id], onDelete: Cascade)
+  materialId       String
+  material         Material       @relation(fields: [materialId], references: [id], onDelete: Cascade)
+  quantityPerShirt Float
+
+  @@unique([productVariantId, materialId])
+}
+
+model PurchaseOrder {
+  id           String         @id @default(cuid())
+  poNumber     String         @unique
+  supplierId   String
+  supplier     Supplier       @relation(fields: [supplierId], references: [id])
+  status       String         @default("ORDERED") // ORDERED | RECEIVED | CANCELLED
+  totalAmount  Float
+  orderedDate  DateTime       @default(now())
+  receivedDate DateTime?
+  items        PurchaseItem[]
+}
+
+model PurchaseItem {
+  id              String        @id @default(cuid())
+  purchaseOrderId String
+  purchaseOrder   PurchaseOrder @relation(fields: [purchaseOrderId], references: [id], onDelete: Cascade)
+  materialId      String
+  material        Material      @relation(fields: [materialId], references: [id])
+  quantity        Float
+  unitCost        Float
+}
+
+model Order {
+  id             String          @id @default(cuid())
+  orderNumber    String          @unique
+  customerId     String
+  customer       Customer        @relation(fields: [customerId], references: [id])
+  orderType      String          @default("BULK") // BULK | DIRECT
+  status         String          @default("PENDING") // PENDING | CONFIRMED | IN_PRODUCTION | COMPLETED | DISPATCHED
+  totalAmount    Float
+  orderDate      DateTime        @default(now())
+  dueDate        DateTime
+  items          OrderItem[]
+  productionJobs ProductionJob[]
+  invoices       Invoice[]
+}
+
+model OrderItem {
+  id               String         @id @default(cuid())
+  orderId          String
+  order            Order          @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  productVariantId String
+  productVariant   ProductVariant @relation(fields: [productVariantId], references: [id])
+  quantity         Int
+  unitPrice        Float
+}
+
+model ProductionJob {
+  id           String            @id @default(cuid())
+  jobNumber    String            @unique
+  orderId      String
+  order        Order             @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  targetQty    Int
+  completedQty Int               @default(0)
+  rejectedQty  Int               @default(0)
+  currentStage String            @default("CUTTING") // CUTTING | STITCHING | IRONING | QC | PACKING | DISPATCH
+  status       String            @default("ACTIVE") // ACTIVE | COMPLETED
+  startedAt    DateTime          @default(now())
+  completedAt  DateTime?
+  stages       ProductionStage[]
+}
+
+model ProductionStage {
+  id              String        @id @default(cuid())
+  productionJobId String
+  productionJob   ProductionJob @relation(fields: [productionJobId], references: [id], onDelete: Cascade)
+  stageName       String        // CUTTING | STITCHING | IRONING | QC | PACKING | DISPATCH
+  status          String        @default("PENDING") // PENDING | IN_PROGRESS | DONE
+  processedQty    Int           @default(0)
+  rejectedQty     Int           @default(0)
+  notes           String?
+  updatedBy       String?
+  updatedAt       DateTime      @updatedAt
+
+  @@unique([productionJobId, stageName])
+}
+
+model StockLedger {
+  id           String   @id @default(cuid())
+  materialId   String
+  material     Material @relation(fields: [materialId], references: [id])
+  movementType String   // IN | OUT | RESERVE | WASTAGE
+  quantity     Float
+  balanceAfter Float
+  reference    String   // e.g., "PO-2026-001" or "JOB-2026-003"
+  notes        String?
+  createdAt    DateTime @default(now())
+}
+
+model FinishedStock {
+  id               String         @id @default(cuid())
+  productVariantId String         @unique
+  productVariant   ProductVariant @relation(fields: [productVariantId], references: [id], onDelete: Cascade)
+  quantity         Int            @default(0)
+  updatedAt        DateTime       @updatedAt
+}
+
+model DamagedItem {
+  id               String         @id @default(cuid())
+  productVariantId String
+  productVariant   ProductVariant @relation(fields: [productVariantId], references: [id])
+  quantity         Int
+  reason           String         // Stitch defect | Stain | Fabric tear | Button fault
+  disposition      String         @default("REWORK") // REWORK | SCRAP
+  reportedStage    String
+  createdAt        DateTime       @default(now())
+}
+
+model Invoice {
+  id            String        @id @default(cuid())
+  invoiceNumber String        @unique
+  orderId       String
+  order         Order         @relation(fields: [orderId], references: [id])
+  customerId    String
+  customer      Customer      @relation(fields: [customerId], references: [id])
+  totalAmount   Float
+  paidAmount    Float         @default(0)
+  status        String        @default("UNPAID") // UNPAID | PARTIAL | PAID
+  issuedDate    DateTime      @default(now())
+  dueDate       DateTime
+  items         InvoiceItem[]
+  payments      Payment[]
+}
+
+model InvoiceItem {
+  id               String         @id @default(cuid())
+  invoiceId        String
+  invoice          Invoice        @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  productVariantId String
+  productVariant   ProductVariant @relation(fields: [productVariantId], references: [id])
+  quantity         Int
+  unitPrice        Float
+  lineTotal        Float
+}
+
+model Payment {
+  id          String   @id @default(cuid())
+  invoiceId   String
+  invoice     Invoice  @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  customerId  String
+  customer    Customer @relation(fields: [customerId], references: [id])
+  amount      Float
+  method      String   // UPI | NEFT | CASH | CHEQUE
+  reference   String?
+  paidDate    DateTime @default(now())
+}
+
+model Employee {
+  id          String       @id @default(cuid())
+  empCode     String       @unique
+  name        String
+  department  String       // Cutting | Stitching | Ironing | QC | Packing | Office
+  designation String
+  phone       String
+  baseSalary  Float
+  joinedDate  DateTime     @default(now())
+  userId      String?      @unique
+  user        User?        @relation(fields: [userId], references: [id])
+  attendance  Attendance[]
+  leaves      Leave[]
+  salaries    Salary[]
+}
+
+model Attendance {
+  id            String   @id @default(cuid())
+  employeeId    String
+  employee      Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  date          DateTime
+  status        String   // PRESENT | ABSENT | HALF_DAY | LEAVE
+  overtimeHours Float    @default(0)
+
+  @@unique([employeeId, date])
+}
+
+model Leave {
+  id         String   @id @default(cuid())
+  employeeId String
+  employee   Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  startDate  DateTime
+  endDate    DateTime
+  reason     String
+  status     String   @default("PENDING") // PENDING | APPROVED | REJECTED
+  createdAt  DateTime @default(now())
+}
+
+model Salary {
+  id              String   @id @default(cuid())
+  employeeId      String
+  employee        Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  month           String   // e.g., "2026-12"
+  workingDays     Int
+  presentDays     Int
+  overtimePay     Float    @default(0)
+  absentDeduction Float    @default(0)
+  netSalary       Float
+  status          String   @default("PROCESSED") // PROCESSED | PAID
+
+  @@unique([employeeId, month])
+}
+
+model Notification {
+  id        String   @id @default(cuid())
+  userId    String?
+  user      User?    @relation(fields: [userId], references: [id])
+  title     String
+  message   String
+  type      String   // INFO | ALERT | STAGE_UPDATE
+  read      Boolean  @default(false)
+  createdAt DateTime @default(now())
+}
+
+model AuditLog {
+  id        String   @id @default(cuid())
+  userId    String?
+  user      User?    @relation(fields: [userId], references: [id])
+  action    String
+  entity    String
+  entityId  String
+  details   String?
+  createdAt DateTime @default(now())
+}
